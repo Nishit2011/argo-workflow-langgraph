@@ -1,0 +1,243 @@
+# =============================================================================
+# Argo Workflow Basics - Text Processing Workflow
+# =============================================================================
+#
+# This is the Argo Workflows equivalent of langgraph_basics.py
+#
+# SAME WORKFLOW, DIFFERENT LEVEL:
+# - LangGraph: Code-level orchestration (Python functions)
+# - Argo: Infrastructure-level orchestration (Kubernetes containers)
+#
+# WORKFLOW STRUCTURE:
+# ==================
+#
+#     [START]
+#        │
+#        ▼
+#   [classify-text]  ← Determines if text is a "question" or "statement"
+#        │
+#        ▼
+#   [route-by-type]  ← Conditional: uses "when" clause to route
+#        │
+#        ├──────────────────┐
+#        ▼                  ▼
+#  [handle-question]   [handle-statement]
+#        │                  │
+#        └────────┬─────────┘
+#                 ▼
+#          [format-output]
+#                 │
+#                 ▼
+#              [END]
+#
+# =============================================================================
+
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: text-processor-   # Argo adds random suffix for uniqueness
+  labels:
+    purpose: learning-basics
+spec:
+  # ─────────────────────────────────────────────────────────────────────────
+  # ENTRYPOINT: Equivalent to set_entry_point() in LangGraph
+  # ─────────────────────────────────────────────────────────────────────────
+  entrypoint: main-workflow
+  
+  # ─────────────────────────────────────────────────────────────────────────
+  # ARGUMENTS: Equivalent to initial_state in LangGraph
+  # ─────────────────────────────────────────────────────────────────────────
+  arguments:
+    parameters:
+      - name: input-text
+        value: "What is the weather like today?"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # TEMPLATES: Equivalent to Nodes in LangGraph
+  # ─────────────────────────────────────────────────────────────────────────
+  templates:
+  
+    # =========================================================================
+    # MAIN WORKFLOW (DAG Template)
+    # =========================================================================
+    # This is the "orchestrator" template that defines the flow.
+    # Equivalent to building the graph with add_node() and add_edge()
+    # =========================================================================
+    - name: main-workflow
+      dag:
+        tasks:
+          # -------------------------------------------------------------------
+          # TASK 1: Classify Text (Entry point - no dependencies)
+          # -------------------------------------------------------------------
+          - name: classify-text
+            template: classify-text-template
+            arguments:
+              parameters:
+                - name: text
+                  value: "{{workflow.parameters.input-text}}"
+          
+          # -------------------------------------------------------------------
+          # TASK 2A: Handle Question (Conditional - only if type == "question")
+          # -------------------------------------------------------------------
+          # The "when" clause is equivalent to add_conditional_edges()
+          # -------------------------------------------------------------------
+          - name: handle-question
+            template: handle-question-template
+            dependencies: [classify-text]                    # Runs AFTER classify-text
+            when: "{{tasks.classify-text.outputs.result}} == question"  # CONDITIONAL!
+            arguments:
+              parameters:
+                - name: text
+                  value: "{{workflow.parameters.input-text}}"
+          
+          # -------------------------------------------------------------------
+          # TASK 2B: Handle Statement (Conditional - only if type == "statement")
+          # -------------------------------------------------------------------
+          - name: handle-statement
+            template: handle-statement-template
+            dependencies: [classify-text]                    # Runs AFTER classify-text
+            when: "{{tasks.classify-text.outputs.result}} == statement"  # CONDITIONAL!
+            arguments:
+              parameters:
+                - name: text
+                  value: "{{workflow.parameters.input-text}}"
+          
+          # -------------------------------------------------------------------
+          # TASK 3: Format Output (Runs after either handler completes)
+          # -------------------------------------------------------------------
+          # Note: In Argo, we need to handle both possible paths
+          # -------------------------------------------------------------------
+          - name: format-output
+            template: format-output-template
+            dependencies: [handle-question, handle-statement]  # Waits for BOTH
+            # But since only ONE runs (due to "when"), this works correctly
+            arguments:
+              parameters:
+                - name: text-type
+                  value: "{{tasks.classify-text.outputs.result}}"
+                # Coalesce: use whichever handler actually ran
+                - name: processed-result
+                  value: "{{tasks.handle-question.outputs.result}}{{tasks.handle-statement.outputs.result}}"
+
+    # =========================================================================
+    # TEMPLATE: classify-text-template
+    # =========================================================================
+    # Equivalent to: def classify_text(state) in LangGraph
+    # =========================================================================
+    - name: classify-text-template
+      inputs:
+        parameters:
+          - name: text
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          text = "{{inputs.parameters.text}}"
+          
+          # Simple classification logic
+          if text.strip().endswith("?"):
+              text_type = "question"
+          else:
+              text_type = "statement"
+          
+          print(f"📝 Classify: '{text[:30]}...' → {text_type}")
+          
+          # Output the result (Argo captures stdout)
+          # We use a file for structured output
+          with open("/tmp/result.txt", "w") as f:
+              f.write(text_type)
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt
+
+    # =========================================================================
+    # TEMPLATE: handle-question-template
+    # =========================================================================
+    # Equivalent to: def handle_question(state) in LangGraph
+    # =========================================================================
+    - name: handle-question-template
+      inputs:
+        parameters:
+          - name: text
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          text = "{{inputs.parameters.text}}"
+          
+          result = f"🔍 I received your question: '{text}' - Let me think about that..."
+          print(f"❓ Question Handler: Processing question")
+          
+          with open("/tmp/result.txt", "w") as f:
+              f.write(result)
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt
+
+    # =========================================================================
+    # TEMPLATE: handle-statement-template
+    # =========================================================================
+    # Equivalent to: def handle_statement(state) in LangGraph
+    # =========================================================================
+    - name: handle-statement-template
+      inputs:
+        parameters:
+          - name: text
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          text = "{{inputs.parameters.text}}"
+          
+          word_count = len(text.split())
+          result = f"📄 Received your statement ({word_count} words). Key point noted!"
+          print(f"📋 Statement Handler: Processing statement")
+          
+          with open("/tmp/result.txt", "w") as f:
+              f.write(result)
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt
+
+    # =========================================================================
+    # TEMPLATE: format-output-template
+    # =========================================================================
+    # Equivalent to: def format_output(state) in LangGraph
+    # =========================================================================
+    - name: format-output-template
+      inputs:
+        parameters:
+          - name: text-type
+          - name: processed-result
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          text_type = "{{inputs.parameters.text-type}}"
+          result = "{{inputs.parameters.processed-result}}"
+          
+          final = f"""
+          ╔══════════════════════════════════════════╗
+          ║          WORKFLOW COMPLETE               ║
+          ╠══════════════════════════════════════════╣
+          ║ Input Type: {text_type:<28} ║
+          ║ Result: {result[:30]:<32} ║
+          ╚══════════════════════════════════════════╝
+          """
+          
+          print(f"✅ Format Output: Creating final response")
+          print(final)
+          
+          with open("/tmp/result.txt", "w") as f:
+              f.write(final)
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt

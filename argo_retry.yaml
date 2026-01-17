@@ -1,0 +1,73 @@
+# Argo Workflow with Retry Logic
+# ================================
+# This demonstrates how Argo handles failures and retries -
+# essential when calling LLM APIs that can be flaky.
+
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: retry-demo-
+spec:
+  entrypoint: main
+  
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: call-llm-api
+            template: flaky-llm-call
+          
+          - name: process-result
+            template: process
+            dependencies: [call-llm-api]
+
+    # =========================================================================
+    # TEMPLATE: Simulates a flaky LLM API call
+    # =========================================================================
+    - name: flaky-llm-call
+      # RETRY CONFIGURATION - This is the key part!
+      retryStrategy:
+        limit: 3                    # Max 3 retry attempts
+        retryPolicy: "Always"       # Retry on any failure
+        backoff:
+          duration: "2s"            # Wait 2s before first retry
+          factor: 2                 # Double wait time each retry (2s, 4s, 8s)
+          maxDuration: "1m"         # Cap at 1 minute
+      
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          import random
+          import sys
+          
+          # Simulate 50% failure rate (like a rate-limited API)
+          if random.random() < 0.5:
+              print("❌ LLM API call failed! (Rate limited)")
+              print("   Argo will automatically retry...")
+              sys.exit(1)  # Non-zero exit = failure = trigger retry
+          
+          print("✅ LLM API call succeeded!")
+          print("   Generated summary: 'This product is excellent...'")
+          
+          # Write result for next step
+          with open("/tmp/result.txt", "w") as f:
+              f.write("Summary generated successfully")
+      
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt
+
+    # =========================================================================
+    # TEMPLATE: Process the result (only runs after successful LLM call)
+    # =========================================================================
+    - name: process
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          print("🎉 Processing successful LLM result")
+          print("   Storing to MongoDB...")
+          print("   Done!")

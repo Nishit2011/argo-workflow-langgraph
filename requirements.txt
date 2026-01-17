@@ -1,0 +1,8 @@
+# LangGraph Basics - Requirements
+# ================================
+
+# Core LangGraph library
+langgraph>=0.2.0
+
+# LangChain core (required by LangGraph)
+langchain-core>=0.3.0

@@ -1,0 +1,18 @@
+# Minimal Argo Workflow - Start Here
+# ===================================
+# This is the simplest possible workflow to verify Argo is working.
+# Run this BEFORE the full text-processor workflow.
+
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: hello-argo-
+spec:
+  entrypoint: hello
+  
+  templates:
+    - name: hello
+      container:
+        image: alpine:latest
+        command: [echo]
+        args: ["🎉 Hello from Argo Workflows! Your setup is working."]

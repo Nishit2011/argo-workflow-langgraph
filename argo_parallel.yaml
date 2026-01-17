@@ -1,0 +1,102 @@
+# Argo Workflow with Parallelism
+# ================================
+# This demonstrates how Argo processes multiple items in parallel -
+# exactly like your PDP system processes multiple products simultaneously.
+
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: parallel-products-
+spec:
+  entrypoint: process-products
+  
+  templates:
+    # =========================================================================
+    # MAIN WORKFLOW - Processes products in parallel
+    # =========================================================================
+    - name: process-products
+      dag:
+        tasks:
+          # Step 1: Get list of products (simulated)
+          - name: get-product-list
+            template: get-products
+          
+          # Step 2: Process each product in PARALLEL
+          # This is the key pattern used in your PDP system!
+          - name: process-product
+            template: process-single-product
+            dependencies: [get-product-list]
+            arguments:
+              parameters:
+                - name: product-id
+                  value: "{{item}}"
+            # withParam creates parallel tasks for each item in the list
+            withParam: "{{tasks.get-product-list.outputs.result}}"
+          
+          # Step 3: Aggregate results (waits for ALL parallel tasks)
+          - name: aggregate
+            template: aggregate-results
+            dependencies: [process-product]
+
+    # =========================================================================
+    # TEMPLATE: Get product list (simulates fetching from MongoDB)
+    # =========================================================================
+    - name: get-products
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          import json
+          
+          # Simulate fetching product IDs from database
+          # In your PDP system, this would query MongoDB/Snowflake
+          products = ["P001", "P002", "P003", "P004", "P005"]
+          
+          print(f"📦 Found {len(products)} products to process")
+          
+          # Output as JSON array - Argo will create parallel tasks
+          print(json.dumps(products))
+
+    # =========================================================================
+    # TEMPLATE: Process single product (runs in parallel)
+    # =========================================================================
+    - name: process-single-product
+      inputs:
+        parameters:
+          - name: product-id
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          import time
+          import random
+          
+          product_id = "{{inputs.parameters.product-id}}"
+          
+          # Simulate processing time (like calling Gemini LLM)
+          processing_time = random.uniform(1, 3)
+          print(f"🔄 Processing {product_id}...")
+          time.sleep(processing_time)
+          
+          # Simulate generating summary
+          summary = f"Summary for {product_id}: Great product with excellent features."
+          
+          print(f"✅ {product_id} completed in {processing_time:.1f}s")
+          print(f"   Summary: {summary[:50]}...")
+
+    # =========================================================================
+    # TEMPLATE: Aggregate results
+    # =========================================================================
+    - name: aggregate-results
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          print("=" * 50)
+          print("📊 AGGREGATION COMPLETE")
+          print("=" * 50)
+          print("All products processed successfully!")
+          print("In production, this would:")
+          print("  - Verify all products have summaries in MongoDB")
+          print("  - Report any failures")
+          print("  - Send completion notification")

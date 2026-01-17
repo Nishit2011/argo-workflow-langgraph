@@ -1,0 +1,245 @@
+# =============================================================================
+# LangGraph + Argo Together
+# =============================================================================
+#
+# This shows how your PDP system ACTUALLY works:
+# - Argo orchestrates the INFRASTRUCTURE (when/where to run)
+# - LangGraph handles the AI LOGIC (how to process)
+#
+# REAL-WORLD PATTERN:
+# ==================
+#
+#   ┌─────────────────────────────────────────────────────────────────────┐
+#   │                         ARGO WORKFLOW                               │
+#   │                   (Infrastructure Orchestration)                    │
+#   │                                                                     │
+#   │    ┌──────────────┐    ┌──────────────┐    ┌──────────────┐        │
+#   │    │ Fetch Data   │───►│ Run LangGraph│───►│ Store Results│        │
+#   │    │ from MongoDB │    │ Agent        │    │ to MongoDB   │        │
+#   │    └──────────────┘    └──────────────┘    └──────────────┘        │
+#   │                              │                                      │
+#   │                              │                                      │
+#   │                              ▼                                      │
+#   │                   ┌──────────────────────┐                          │
+#   │                   │  LANGGRAPH           │                          │
+#   │                   │  (AI Logic)          │                          │
+#   │                   │                      │                          │
+#   │                   │  [Classify]          │                          │
+#   │                   │      │               │                          │
+#   │                   │      ▼               │                          │
+#   │                   │  [Route]             │                          │
+#   │                   │      │               │                          │
+#   │                   │      ▼               │                          │
+#   │                   │  [Generate Summary]  │                          │
+#   │                   │      │               │                          │
+#   │                   │      ▼               │                          │
+#   │                   │  [Output]            │                          │
+#   │                   └──────────────────────┘                          │
+#   │                                                                     │
+#   └─────────────────────────────────────────────────────────────────────┘
+#
+# =============================================================================
+
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: langgraph-in-argo-
+spec:
+  entrypoint: main
+  
+  arguments:
+    parameters:
+      - name: product-id
+        value: "P12345"
+  
+  templates:
+    # =========================================================================
+    # MAIN WORKFLOW
+    # =========================================================================
+    - name: main
+      dag:
+        tasks:
+          # Step 1: Fetch product data (Argo handles this)
+          - name: fetch-data
+            template: fetch-product-data
+            arguments:
+              parameters:
+                - name: product-id
+                  value: "{{workflow.parameters.product-id}}"
+          
+          # Step 2: Run LangGraph agent (LangGraph handles the AI logic)
+          - name: run-langgraph
+            template: langgraph-processor
+            dependencies: [fetch-data]
+            arguments:
+              parameters:
+                - name: product-data
+                  value: "{{tasks.fetch-data.outputs.result}}"
+          
+          # Step 3: Store results (Argo handles this)
+          - name: store-results
+            template: store-to-mongodb
+            dependencies: [run-langgraph]
+            arguments:
+              parameters:
+                - name: product-id
+                  value: "{{workflow.parameters.product-id}}"
+                - name: summary
+                  value: "{{tasks.run-langgraph.outputs.result}}"
+
+    # =========================================================================
+    # TEMPLATE: Fetch Product Data
+    # =========================================================================
+    # Argo handles: WHEN to fetch, retries, timeouts
+    # =========================================================================
+    - name: fetch-product-data
+      inputs:
+        parameters:
+          - name: product-id
+      retryStrategy:
+        limit: 3
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          product_id = "{{inputs.parameters.product-id}}"
+          
+          # Simulated: In real system, this queries MongoDB
+          product_data = {
+              "id": product_id,
+              "name": "Wireless Headphones",
+              "reviews": [
+                  "Great battery life!",
+                  "Sound quality is amazing",
+                  "Comfortable for long use",
+                  "A bit pricey but worth it"
+              ],
+              "specs": {
+                  "battery": "30 hours",
+                  "weight": "250g"
+              }
+          }
+          
+          import json
+          print(f"📦 Fetched product: {product_id}")
+          
+          with open("/tmp/result.txt", "w") as f:
+              f.write(json.dumps(product_data))
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt
+
+    # =========================================================================
+    # TEMPLATE: LangGraph Processor
+    # =========================================================================
+    # This is where LangGraph runs INSIDE an Argo step
+    # Argo handles: Container, retries, resources
+    # LangGraph handles: AI agent logic, multi-step reasoning
+    # =========================================================================
+    - name: langgraph-processor
+      inputs:
+        parameters:
+          - name: product-data
+      retryStrategy:
+        limit: 3
+        backoff:
+          duration: "5s"
+          factor: 2
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          import json
+          
+          # ─────────────────────────────────────────────────────────────
+          # This is a SIMPLIFIED version of what LangGraph does
+          # In real system, you'd import langgraph and run actual agent
+          # ─────────────────────────────────────────────────────────────
+          
+          product_data = json.loads('''{{inputs.parameters.product-data}}''')
+          
+          print("🤖 LangGraph Agent Starting...")
+          print(f"   Processing: {product_data['name']}")
+          
+          # ─────────────────────────────────────────────────────────────
+          # STEP 1: Extract Topics (LangGraph node 1)
+          # ─────────────────────────────────────────────────────────────
+          reviews = product_data["reviews"]
+          topics = []
+          
+          for review in reviews:
+              if "battery" in review.lower():
+                  topics.append({"topic": "battery", "sentiment": "positive"})
+              if "sound" in review.lower():
+                  topics.append({"topic": "sound", "sentiment": "positive"})
+              if "comfort" in review.lower():
+                  topics.append({"topic": "comfort", "sentiment": "positive"})
+              if "price" in review.lower() or "pricey" in review.lower():
+                  topics.append({"topic": "price", "sentiment": "mixed"})
+          
+          print(f"   📝 Extracted {len(topics)} topics")
+          
+          # ─────────────────────────────────────────────────────────────
+          # STEP 2: Generate Summary (LangGraph node 2)
+          # ─────────────────────────────────────────────────────────────
+          # In real system: Call Gemini LLM here
+          
+          topic_summary = ", ".join([t["topic"] for t in topics])
+          summary = f"""
+          Product: {product_data['name']}
+          
+          Customer Highlights:
+          - Customers love the {topic_summary}
+          - Battery life of {product_data['specs']['battery']} is frequently praised
+          - Some find it pricey but consider it worth the investment
+          
+          Overall: Highly recommended for quality-conscious buyers.
+          """
+          
+          print(f"   ✅ Generated summary")
+          print("🤖 LangGraph Agent Complete!")
+          
+          with open("/tmp/result.txt", "w") as f:
+              f.write(summary.strip())
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt
+
+    # =========================================================================
+    # TEMPLATE: Store to MongoDB
+    # =========================================================================
+    # Argo handles: WHEN to store, retries, error handling
+    # =========================================================================
+    - name: store-to-mongodb
+      inputs:
+        parameters:
+          - name: product-id
+          - name: summary
+      script:
+        image: python:3.11-slim
+        command: [python]
+        source: |
+          product_id = "{{inputs.parameters.product-id}}"
+          summary = """{{inputs.parameters.summary}}"""
+          
+          # Simulated: In real system, this writes to MongoDB
+          print(f"💾 Storing summary for {product_id}")
+          print(f"   Summary length: {len(summary)} chars")
+          print(f"   Status: SUCCESS")
+          print("")
+          print("=" * 50)
+          print("FINAL RESULT")
+          print("=" * 50)
+          print(summary)
+          
+          with open("/tmp/result.txt", "w") as f:
+              f.write("stored")
+      outputs:
+        parameters:
+          - name: result
+            valueFrom:
+              path: /tmp/result.txt
